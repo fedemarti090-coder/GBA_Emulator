@@ -689,6 +689,7 @@ bool execute_thumb_instr(Cpu &cpu, Bus &bus, uint16_t instr)
         const uint32_t swi = instr & 0xFFu;
         if (swi == 0x05u)
         {
+            bus.wait_for_vblank();
             return true;
         }
         std::cerr << "[RunTime] Thumb SWI non gestita: 0x" << std::hex << swi

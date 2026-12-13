@@ -1,28 +1,39 @@
 #include "include/bus.hpp"
 #include "include/cpu.hpp"
 #include "include/video.hpp"
+#ifdef _WIN32
+#include "include/win32_window.hpp"
+#endif
 
 #include <charconv>
 #include <cstdint>
 #include <iomanip>
 #include <iostream>
+#include <limits>
+#include <memory>
 #include <string>
 
 int main(int argc, char **argv)
 {
     if (argc < 2)
     {
-        std::cerr << "[ERR] Uso: gba_emu <rom.gba> [--steps N] [--ppm file.ppm] [--start] [--a]\n";
+        std::cerr << "[ERR] Uso: gba_emu <rom.gba> [--window] [--steps N] [--ppm file.ppm] [--start] [--a]\n";
         return 1;
     }
 
     uint64_t max_steps = 500000000ULL;
     uint16_t pressed_keys = 0;
     std::string ppm_path;
+    bool window_mode = false;
+    bool steps_specified = false;
     for (int arg = 2; arg < argc; ++arg)
     {
         const std::string option = argv[arg];
-        if (option == "--start")
+        if (option == "--window")
+        {
+            window_mode = true;
+        }
+        else if (option == "--start")
         {
             pressed_keys |= GbaKeys::Start;
         }
@@ -36,6 +47,7 @@ int main(int argc, char **argv)
         }
         else if (option == "--steps" && arg + 1 < argc)
         {
+            steps_specified = true;
             const std::string value = argv[++arg];
             const auto result = std::from_chars(value.data(), value.data() + value.size(), max_steps);
             if (result.ec != std::errc{} || result.ptr != value.data() + value.size() || max_steps == 0)
@@ -51,12 +63,45 @@ int main(int argc, char **argv)
         }
     }
 
+#ifdef _WIN32
+    if (window_mode && !steps_specified)
+    {
+        max_steps = std::numeric_limits<uint64_t>::max();
+    }
+#endif
+
     Bus bus;
     if (!bus.load_rom(argv[1]))
     {
         return 1;
     }
     bus.set_keys(pressed_keys);
+
+#ifdef _WIN32
+    std::unique_ptr<Win32Window> window;
+    if (window_mode)
+    {
+        window = std::make_unique<Win32Window>(bus);
+        if (!window->create())
+        {
+            return 1;
+        }
+        bus.set_vblank_handler([&window]()
+                               { window->wait_for_vblank(); });
+        bus.set_scanline_provider([&window]()
+                                  { return window->current_scanline(); });
+    }
+    const auto window_is_open = [&window]()
+    { return !window || window->is_open(); };
+#else
+    if (window_mode)
+    {
+        std::cerr << "[ERR] La modalità finestra è disponibile solo su Windows\n";
+        return 1;
+    }
+    const auto window_is_open = []()
+    { return true; };
+#endif
 
     std::cout << "ROM caricata correttamente: " << bus.rom_size() << "byte\n";
     std::cout << "Titolo header" << bus.rom_title() << "\n";
@@ -101,7 +146,7 @@ int main(int argc, char **argv)
     Cpu cpu(bus);
     uint64_t executed = 0;
 
-    for (uint64_t i = 0; i < max_steps; ++i)
+    for (uint64_t i = 0; i < max_steps && window_is_open(); ++i)
     {
         const uint32_t pc_before = cpu.pc();
         const bool is_thumb = ((cpu.cpstr() >> 5) & 1u) != 0;
@@ -229,10 +274,11 @@ int main(int argc, char **argv)
 
 /*
 
- g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -g -Isrc -Isrc/include src/main.cpp src/code/bus.cpp src/code/cpu.cpp src/code/arm_instr.cpp src/code/thumb_instr.cpp src/code/video.cpp -o build/gba_emu.exe
+ g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -g -Isrc -Isrc/include src/main.cpp src/code/bus.cpp src/code/cpu.cpp src/code/arm_instr.cpp src/code/thumb_instr.cpp src/code/video.cpp src/code/win32_window.cpp -lgdi32 -luser32 -o build/gba_emu.exe
 
 .\build\gba_emu.exe .\data\Pong-Homebrew-GBA.gba
 .\build\gba_emu.exe .\data\Pong-Homebrew-GBA.gba --steps 500000 --ppm menu.ppm
 .\build\gba_emu.exe .\data\Pong-Homebrew-GBA.gba --steps 500000 --start --ppm match.ppm
+.\build\gba_emu.exe .\data\Pong-Homebrew-GBA.gba --window
 
 */

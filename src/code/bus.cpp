@@ -5,6 +5,7 @@
 #include <iomanip>
 #include <iostream>
 #include <string>
+#include <utility>
 
 namespace
 {
@@ -151,7 +152,7 @@ uint8_t Bus::read8(uint32_t addr) const
     }
     if (addr >= 0x06000000 && addr < 0x06018000)
     {
-        return vram_[addr & 0x18000 ? (addr & 0x17FFF) : (addr & 0x17FFF)];
+        return vram_[addr - 0x06000000u];
     }
     if (addr >= 0x07000000 && addr < 0x07000400)
     {
@@ -223,7 +224,7 @@ void Bus::write8(uint32_t addr, uint8_t value)
     }
     else if (addr >= 0x06000000 && addr < 0x06018000)
     {
-        vram_[addr & 0x17FFF] = value;
+        vram_[addr - 0x06000000u] = value;
     }
     else if (addr >= 0x07000000 && addr < 0x07000400)
     {

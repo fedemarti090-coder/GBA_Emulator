@@ -149,6 +149,19 @@ bool execute_arm_instr(Cpu &cpu, Bus &bus, uint32_t instr)
         return exec_arm_bx(cpu, instr);
     }
 
+    if ((instr & 0x0F000000u) == 0x0F000000u)
+    {
+        const uint32_t swi = instr & 0x00FFFFFFu;
+        if (swi == 0x05u)
+        {
+            bus.wait_for_vblank();
+            return true;
+        }
+        std::cerr << "ARM SWI non gestita: 0x" << std::hex << swi
+                  << " @ PC=0x" << (cpu.pc() - 4u) << std::dec << "\n";
+        return false;
+    }
+
     const uint32_t group = (instr >> 25) & 0x7;
     switch (group)
     {
