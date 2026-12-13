@@ -57,6 +57,11 @@ void Bus::set_vblank_handler(std::function<void()> handler)
     vblank_handler_ = std::move(handler);
 }
 
+void Bus::set_vblank_start_handler(std::function<void()> handler)
+{
+    vblank_start_handler_ = std::move(handler);
+}
+
 void Bus::set_scanline_provider(std::function<uint16_t()> provider)
 {
     scanline_provider_ = std::move(provider);
@@ -73,6 +78,7 @@ void Bus::update_video_timing()
 void Bus::set_vcount(uint16_t scanline)
 {
     scanline = static_cast<uint16_t>(scanline % 228u);
+    const uint16_t previous_scanline = read16(0x04000006u);
     io_[0x006] = static_cast<uint8_t>(scanline & 0xFFu);
     io_[0x007] = static_cast<uint8_t>((scanline >> 8u) & 0x01u);
     if (scanline >= 160u)
@@ -82,6 +88,10 @@ void Bus::set_vcount(uint16_t scanline)
     else
     {
         io_[0x004] &= static_cast<uint8_t>(~0x01u);
+    }
+    if (previous_scanline < 160u && scanline >= 160u && vblank_start_handler_)
+    {
+        vblank_start_handler_();
     }
 }
 

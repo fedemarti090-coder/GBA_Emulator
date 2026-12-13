@@ -2,8 +2,10 @@
 #include "bus.hpp"
 #include "cpu.hpp"
 
+#include <bit>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 
 namespace
 {
@@ -81,6 +83,20 @@ namespace
         cpu.set_flag_v(overflow);
     }
 
+    void update_add_flags_with_carry(Cpu &cpu, uint32_t a, uint32_t b, bool carry_in, uint32_t res)
+    {
+        const uint64_t sum = static_cast<uint64_t>(a) + b + static_cast<uint64_t>(carry_in);
+        const int64_t signed_sum =
+            static_cast<int64_t>(std::bit_cast<int32_t>(a)) +
+            static_cast<int64_t>(std::bit_cast<int32_t>(b)) +
+            static_cast<int64_t>(carry_in);
+        cpu.set_flag_n(((res >> 31u) & 1u) != 0);
+        cpu.set_flag_z(res == 0);
+        cpu.set_flag_c(sum > std::numeric_limits<uint32_t>::max());
+        cpu.set_flag_v(signed_sum > std::numeric_limits<int32_t>::max() ||
+                       signed_sum < std::numeric_limits<int32_t>::min());
+    }
+
     void update_sub_flags(Cpu &cpu, uint32_t a, uint32_t b, uint32_t res)
     {
         cpu.set_flag_n(((res >> 31u) & 1u) != 0);
@@ -88,6 +104,20 @@ namespace
         cpu.set_flag_c(a >= b);
         const bool overflow = (((a ^ b) & (a ^ res)) >> 31u) != 0;
         cpu.set_flag_v(overflow);
+    }
+
+    void update_sub_flags_with_borrow(Cpu &cpu, uint32_t a, uint32_t b, bool borrow_in, uint32_t res)
+    {
+        const uint64_t subtrahend = static_cast<uint64_t>(b) + static_cast<uint64_t>(borrow_in);
+        const int64_t signed_difference =
+            static_cast<int64_t>(std::bit_cast<int32_t>(a)) -
+            static_cast<int64_t>(std::bit_cast<int32_t>(b)) -
+            static_cast<int64_t>(borrow_in);
+        cpu.set_flag_n(((res >> 31u) & 1u) != 0);
+        cpu.set_flag_z(res == 0);
+        cpu.set_flag_c(static_cast<uint64_t>(a) >= subtrahend);
+        cpu.set_flag_v(signed_difference > std::numeric_limits<int32_t>::max() ||
+                       signed_difference < std::numeric_limits<int32_t>::min());
     }
 
 } // namespace
@@ -222,7 +252,8 @@ bool exec_arm_data_processing(Cpu &cpu, uint32_t instr)
     const uint32_t rd = (instr >> 12) & 0xF;
 
     uint32_t op1 = (rn == 15) ? ((cpu.pc() - 4) + 8) : cpu.reg_val(rn);
-    bool carry = cpu.flag_c();
+    const bool carry_in = cpu.flag_c();
+    bool carry = carry_in;
     uint32_t op2 = 0;
 
     if (imm_op)
@@ -274,6 +305,27 @@ bool exec_arm_data_processing(Cpu &cpu, uint32_t instr)
         if (set_cond)
             update_add_flags(cpu, op1, op2, res);
         break;
+    case 0x5: // ADC
+        res = op1 + op2 + static_cast<uint32_t>(carry_in);
+        if (set_cond)
+            update_add_flags_with_carry(cpu, op1, op2, carry_in, res);
+        break;
+    case 0x6: // SBC
+    {
+        const bool borrow_in = !carry_in;
+        res = op1 - op2 - static_cast<uint32_t>(borrow_in);
+        if (set_cond)
+            update_sub_flags_with_borrow(cpu, op1, op2, borrow_in, res);
+        break;
+    }
+    case 0x7: // RSC
+    {
+        const bool borrow_in = !carry_in;
+        res = op2 - op1 - static_cast<uint32_t>(borrow_in);
+        if (set_cond)
+            update_sub_flags_with_borrow(cpu, op2, op1, borrow_in, res);
+        break;
+    }
     case 0x8: // TST
         res = op1 & op2;
         write_rd = false;
@@ -288,6 +340,11 @@ bool exec_arm_data_processing(Cpu &cpu, uint32_t instr)
         res = op1 - op2;
         write_rd = false;
         update_sub_flags(cpu, op1, op2, res);
+        break;
+    case 0xB: // CMN
+        res = op1 + op2;
+        write_rd = false;
+        update_add_flags(cpu, op1, op2, res);
         break;
     case 0xC: // ORR
         res = op1 | op2;

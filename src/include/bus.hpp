@@ -31,6 +31,7 @@ private:
     std::vector<uint8_t> oam_;
     std::vector<uint8_t> rom_;
     std::function<void()> vblank_handler_;
+    std::function<void()> vblank_start_handler_;
     std::function<uint16_t()> scanline_provider_;
 
 public:
@@ -39,6 +40,7 @@ public:
     bool load_rom(const std::string &path);
     void set_keys(uint16_t pressed_mask);
     void set_vblank_handler(std::function<void()> handler);
+    void set_vblank_start_handler(std::function<void()> handler);
     void set_scanline_provider(std::function<uint16_t()> provider);
     void update_video_timing();
     void set_vcount(uint16_t scanline);

@@ -213,6 +213,12 @@ void Win32Window::pump_messages()
     }
 }
 
+bool Win32Window::process_events()
+{
+    pump_messages();
+    return open_;
+}
+
 uint16_t Win32Window::current_scanline() const
 {
     if (epoch_ == Clock::time_point{})
@@ -247,27 +253,52 @@ void Win32Window::wait_for_vblank()
 
     while (open_ && Clock::now() < target)
     {
-        pump_messages();
+        process_events();
         bus_.set_vcount(current_scanline());
         if (open_ && Clock::now() < target)
         {
             Sleep(1);
         }
     }
-    pump_messages();
+    process_events();
     if (!open_)
     {
         return;
     }
 
     bus_.set_vcount(160);
-    if (!read_mode3_frame(bus_, frame_))
+}
+
+void Win32Window::render_vblank_frame()
+{
+    if (!open_)
     {
-        open_ = false;
         return;
     }
+
+    const auto render_started = Clock::now();
+    const uint16_t dispcnt = bus_.read16(0x04000000u);
+    if (!read_video_frame(bus_, frame_))
+    {
+        if (!unsupported_mode_active_ || dispcnt != last_unsupported_dispcnt_)
+        {
+            std::cerr << "[WARN] Modalita' video non supportata (DISPCNT=0x"
+                      << std::hex << dispcnt << std::dec
+                      << "); la finestra resta aperta, frame nero. Supportati Mode 0 e Mode 3.\n";
+            unsupported_mode_active_ = true;
+            last_unsupported_dispcnt_ = dispcnt;
+            frame_.fill(0);
+            InvalidateRect(window_, nullptr, FALSE);
+            UpdateWindow(window_);
+        }
+        epoch_ += Clock::now() - render_started;
+        return;
+    }
+
+    unsupported_mode_active_ = false;
     InvalidateRect(window_, nullptr, FALSE);
     UpdateWindow(window_);
+    epoch_ += Clock::now() - render_started;
 }
 
 void Win32Window::paint(HDC device_context)

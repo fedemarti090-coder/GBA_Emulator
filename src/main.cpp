@@ -88,6 +88,8 @@ int main(int argc, char **argv)
         }
         bus.set_vblank_handler([&window]()
                                { window->wait_for_vblank(); });
+        bus.set_vblank_start_handler([&window]()
+                                     { window->render_vblank_frame(); });
         bus.set_scanline_provider([&window]()
                                   { return window->current_scanline(); });
     }
@@ -136,10 +138,15 @@ int main(int argc, char **argv)
                   << ": 0x" << std::setw(4) << bus.read16(addr) << std::dec << "\n";
     }
 
-    auto in_valid_gba_range = [](uint32_t addr)
+    const size_t rom_size = bus.rom_size();
+    auto in_valid_gba_range = [rom_size](uint32_t addr)
     {
-        return (addr >= 0x08000000u && addr < 0x080022B4u) ||
-               (addr >= 0x02000000u && addr < 0x02040000u) ||
+        if (addr >= 0x08000000u && addr < 0x0E000000u)
+        {
+            const size_t rom_offset = static_cast<size_t>(addr & 0x01FFFFFFu);
+            return rom_offset < rom_size;
+        }
+        return (addr >= 0x02000000u && addr < 0x02040000u) ||
                (addr >= 0x03000000u && addr < 0x03008000u);
     };
 
@@ -148,10 +155,39 @@ int main(int argc, char **argv)
 
     for (uint64_t i = 0; i < max_steps && window_is_open(); ++i)
     {
+#ifdef _WIN32
+        if (window && (i & 0x3FFu) == 0u && !window->process_events())
+        {
+            break;
+        }
+#endif
+
         const uint32_t pc_before = cpu.pc();
         const bool is_thumb = ((cpu.cpstr() >> 5) & 1u) != 0;
         const uint16_t raw_thumb = is_thumb ? bus.read16(pc_before) : 0u;
         const uint32_t raw_arm = !is_thumb ? bus.read32(pc_before) : 0u;
+
+        static uint32_t apple_respawn_trace = 0;
+        if (is_thumb && pc_before == 0x0800057Au && raw_thumb == 0x5299u &&
+            cpu.reg(3) + cpu.reg(2) == 0x0600129Eu &&
+            static_cast<uint16_t>(cpu.reg(1)) == 0)
+        {
+            apple_respawn_trace = 400;
+        }
+        if (apple_respawn_trace != 0)
+        {
+            --apple_respawn_trace;
+            std::cout << "[APPLE_RESPAWN_TRACE " << i << "] PC=0x" << std::hex
+                      << std::setw(8) << std::setfill('0') << pc_before
+                      << " OP=0x" << (is_thumb ? std::setw(4) : std::setw(8))
+                      << (is_thumb ? static_cast<uint32_t>(raw_thumb) : raw_arm)
+                      << " CPSR=0x" << std::setw(8) << cpu.cpstr();
+            for (int reg = 0; reg < 8; ++reg)
+            {
+                std::cout << " R" << reg << "=0x" << std::setw(8) << cpu.reg(reg);
+            }
+            std::cout << std::dec << "\n";
+        }
 
         if (pc_before >= 0x0800019cu && pc_before <= 0x080001c0u)
         {
@@ -251,7 +287,7 @@ int main(int argc, char **argv)
         }
     }
 
-    if (!ppm_path.empty() && !save_mode3_ppm(bus, ppm_path))
+    if (!ppm_path.empty() && !save_video_frame_ppm(bus, ppm_path))
     {
         return 1;
     }

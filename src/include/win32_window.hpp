@@ -26,7 +26,9 @@ public:
 
     bool create();
     bool is_open() const { return open_; }
+    bool process_events();
     void wait_for_vblank();
+    void render_vblank_frame();
     uint16_t current_scanline() const;
 
 private:
@@ -39,7 +41,9 @@ private:
     Bus &bus_;
     HWND window_ = nullptr;
     bool open_ = false;
+    bool unsupported_mode_active_ = false;
     uint16_t pressed_keys_ = 0;
+    uint16_t last_unsupported_dispcnt_ = 0;
     Mode3Frame frame_{};
     std::chrono::steady_clock::time_point epoch_{};
 };
