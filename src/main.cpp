@@ -30,27 +30,109 @@ int main(int argc, char **argv)
                   << ": 0x" << std::setw(8) << word << std::dec << "\n";
     }
 
-    Cpu cpu(bus);
-
-    int executed = 0;
-    for (int i = 0; i < 100; i++)
+    std::cout << "\nCodice Thumb @ 0x0800019c..0x080001c0:\n";
+    for (uint32_t addr = 0x0800019cu; addr <= 0x080001c0u; addr += 2u)
     {
+        std::cout << "  0x" << std::hex << std::setw(8) << std::setfill('0') << addr
+                  << ": 0x" << std::setw(4) << bus.read16(addr) << std::dec << "\n";
+    }
+
+    auto in_valid_gba_range = [](uint32_t addr)
+    {
+        return (addr >= 0x08000000u && addr < 0x080022B4u) ||
+               (addr >= 0x02000000u && addr < 0x02040000u) ||
+               (addr >= 0x03000000u && addr < 0x03008000u);
+    };
+
+    Cpu cpu(bus);
+    constexpr uint64_t max_steps = 150000000ULL;
+    uint64_t executed = 0;
+
+    for (uint64_t i = 0; i < max_steps; ++i)
+    {
+        const uint32_t pc_before = cpu.pc();
+        const bool is_thumb = ((cpu.cpstr() >> 5) & 1u) != 0;
+        const uint16_t raw_thumb = is_thumb ? bus.read16(pc_before) : 0u;
+        const uint32_t raw_arm = !is_thumb ? bus.read32(pc_before) : 0u;
+
+        if (pc_before >= 0x0800019cu && pc_before <= 0x080001c0u)
+        {
+            static int fn_dbg = 0;
+            if (fn_dbg < 25)
+            {
+                ++fn_dbg;
+                std::cout << "[FN1A8 " << i << "] "
+                          << (is_thumb ? "THM" : "ARM")
+                          << " PC=0x" << std::hex << std::setw(8) << std::setfill('0') << pc_before
+                          << " OP=0x" << (is_thumb ? std::setw(4) : std::setw(8))
+                          << (is_thumb ? static_cast<uint32_t>(raw_thumb) : raw_arm)
+                          << " R0=0x" << std::setw(8) << cpu.reg(0)
+                          << " R1=0x" << std::setw(8) << cpu.reg(1)
+                          << " R2=0x" << std::setw(8) << cpu.reg(2)
+                          << " R3=0x" << std::setw(8) << cpu.reg(3)
+                          << " R4=0x" << std::setw(8) << cpu.reg(4)
+                          << " LR=0x" << std::setw(8) << cpu.lr()
+                          << std::dec << "\n";
+            }
+        }
+
         if (!cpu.step())
         {
-            std::cout << "Arresto allo step " << i
-                      << " @ PC=0x" << std::hex << cpu.pc() << std::dec << "\n";
+            std::cout << "\n[STOP] Arresto allo step " << i
+                      << " @ PC=0x" << std::hex << std::setw(8) << std::setfill('0') << pc_before
+                      << std::dec << "\n";
             break;
         }
         ++executed;
+
+        if (pc_before == 0x080001aeu)
+        {
+            static bool hit_1ae = false;
+            if (!hit_1ae)
+            {
+                hit_1ae = true;
+                std::cout << "\n[EXIT_1A8] step=" << i
+                          << " -> next_PC=0x" << std::hex << std::setw(8) << std::setfill('0') << cpu.pc()
+                          << " R0=0x" << std::setw(8) << cpu.reg(0)
+                          << " R1=0x" << std::setw(8) << cpu.reg(1)
+                          << " R2=0x" << std::setw(8) << cpu.reg(2)
+                          << " LR=0x" << std::setw(8) << cpu.lr()
+                          << std::dec << "\n";
+            }
+        }
+
+        if (!in_valid_gba_range(cpu.pc()))
+        {
+            std::cout << "\n[OUT_OF_RANGE] PC fuori range allo step " << i
+                      << ": 0x" << std::hex << std::setw(8) << std::setfill('0') << pc_before
+                      << " -> 0x" << std::setw(8) << cpu.pc()
+                      << " (R0=0x" << std::setw(8) << cpu.reg(0)
+                      << ", R1=0x" << std::setw(8) << cpu.reg(1)
+                      << ", LR=0x" << std::setw(8) << cpu.lr() << ")"
+                      << std::dec << "\n";
+            break;
+        }
     }
-    std::cout << "Totale istruzioni eseguite: " << executed << "\n";
-    
+
+    std::cout << "\nTotale istruzioni eseguite: " << executed << "\n";
+    std::cout << "--- Stato finale ---\n";
+    std::cout << std::hex << std::setfill('0');
+    std::cout << "PC   = 0x" << std::setw(8) << cpu.pc() << "\n";
+    std::cout << "CPSR = 0x" << std::setw(8) << cpu.cpstr() << "\n";
+
+    for (int r = 0; r < 16; ++r)
+    {
+        std::cout << "R" << std::dec << std::setw(2) << std::setfill(' ') << r
+                  << "  = 0x" << std::hex << std::setw(8) << std::setfill('0') << cpu.reg(r) << "\n";
+    }
+    std::cout << std::dec;
+
     return 0;
 }
 
 /*
 
-g++ -std=c++20 -Wall -Wextra -Wpedantic -g -Isrc -Isrc/include src/main.cpp src/code/bus.cpp src/code/cpu.cpp src/code/arm_instr.cpp -o build/gba_emu.exe
+ g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -g -Isrc -Isrc/include src/main.cpp src/code/bus.cpp src/code/cpu.cpp src/code/arm_instr.cpp src/code/thumb_instr.cpp -o build/gba_emu.exe
 
 .\build\gba_emu.exe .\data\Pong-Homebrew-GBA.gba
 
