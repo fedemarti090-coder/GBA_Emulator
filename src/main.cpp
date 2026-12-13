@@ -1,15 +1,54 @@
 #include "include/bus.hpp"
 #include "include/cpu.hpp"
+#include "include/video.hpp"
 
+#include <charconv>
+#include <cstdint>
 #include <iomanip>
 #include <iostream>
+#include <string>
 
 int main(int argc, char **argv)
 {
     if (argc < 2)
     {
-        std::cerr << "[ERR] Uso: gba_emu <percorso_rom.gba>\n";
+        std::cerr << "[ERR] Uso: gba_emu <rom.gba> [--steps N] [--ppm file.ppm] [--start] [--a]\n";
         return 1;
+    }
+
+    uint64_t max_steps = 500000000ULL;
+    uint16_t pressed_keys = 0;
+    std::string ppm_path;
+    for (int arg = 2; arg < argc; ++arg)
+    {
+        const std::string option = argv[arg];
+        if (option == "--start")
+        {
+            pressed_keys |= GbaKeys::Start;
+        }
+        else if (option == "--a")
+        {
+            pressed_keys |= GbaKeys::A;
+        }
+        else if (option == "--ppm" && arg + 1 < argc)
+        {
+            ppm_path = argv[++arg];
+        }
+        else if (option == "--steps" && arg + 1 < argc)
+        {
+            const std::string value = argv[++arg];
+            const auto result = std::from_chars(value.data(), value.data() + value.size(), max_steps);
+            if (result.ec != std::errc{} || result.ptr != value.data() + value.size() || max_steps == 0)
+            {
+                std::cerr << "[ERR] numero di step non valido: " << value << "\n";
+                return 1;
+            }
+        }
+        else
+        {
+            std::cerr << "[ERR] opzione non valida: " << option << "\n";
+            return 1;
+        }
     }
 
     Bus bus;
@@ -17,6 +56,7 @@ int main(int argc, char **argv)
     {
         return 1;
     }
+    bus.set_keys(pressed_keys);
 
     std::cout << "ROM caricata correttamente: " << bus.rom_size() << "byte\n";
     std::cout << "Titolo header" << bus.rom_title() << "\n";
@@ -37,6 +77,20 @@ int main(int argc, char **argv)
                   << ": 0x" << std::setw(4) << bus.read16(addr) << std::dec << "\n";
     }
 
+    std::cout << "\nCodice Thumb @ 0x0800014e..0x08000186:\n";
+    for (uint32_t addr = 0x0800014eu; addr <= 0x08000186u; addr += 2u)
+    {
+        std::cout << "  0x" << std::hex << std::setw(8) << std::setfill('0') << addr
+                  << ": 0x" << std::setw(4) << bus.read16(addr) << std::dec << "\n";
+    }
+
+    std::cout << "\nCodice Thumb @ 0x08001700..0x08001740:\n";
+    for (uint32_t addr = 0x08001700u; addr <= 0x08001740u; addr += 2u)
+    {
+        std::cout << "  0x" << std::hex << std::setw(8) << std::setfill('0') << addr
+                  << ": 0x" << std::setw(4) << bus.read16(addr) << std::dec << "\n";
+    }
+
     auto in_valid_gba_range = [](uint32_t addr)
     {
         return (addr >= 0x08000000u && addr < 0x080022B4u) ||
@@ -45,7 +99,6 @@ int main(int argc, char **argv)
     };
 
     Cpu cpu(bus);
-    constexpr uint64_t max_steps = 150000000ULL;
     uint64_t executed = 0;
 
     for (uint64_t i = 0; i < max_steps; ++i)
@@ -76,6 +129,23 @@ int main(int argc, char **argv)
             }
         }
 
+        if (i >= 331558980ULL && i <= 331559040ULL)
+        {
+            std::cout << "[TRACE " << i << "] "
+                      << (is_thumb ? "THM" : "ARM")
+                      << " PC=0x" << std::hex << std::setw(8) << std::setfill('0') << pc_before
+                      << " OP=0x" << (is_thumb ? std::setw(4) : std::setw(8))
+                      << (is_thumb ? static_cast<uint32_t>(raw_thumb) : raw_arm)
+                      << " CPSR=0x" << std::setw(8) << cpu.cpstr()
+                      << " R0=0x" << std::setw(8) << cpu.reg(0)
+                      << " R1=0x" << std::setw(8) << cpu.reg(1)
+                      << " R2=0x" << std::setw(8) << cpu.reg(2)
+                      << " R3=0x" << std::setw(8) << cpu.reg(3)
+                      << " R4=0x" << std::setw(8) << cpu.reg(4)
+                      << " LR=0x" << std::setw(8) << cpu.lr()
+                      << std::dec << "\n";
+        }
+
         if (!cpu.step())
         {
             std::cout << "\n[STOP] Arresto allo step " << i
@@ -84,6 +154,28 @@ int main(int argc, char **argv)
             break;
         }
         ++executed;
+
+        if (!(pc_before >= 0x08000188u && pc_before <= 0x080001aeu))
+        {
+            const bool is_bl_suffix = is_thumb && ((raw_thumb & 0xF800u) == 0xF800u);
+            const bool is_bx = is_thumb && ((raw_thumb & 0xFF80u) == 0x4700u);
+            if (is_bl_suffix || is_bx)
+            {
+                static int call_dbg = 0;
+                if (call_dbg < 30)
+                {
+                    ++call_dbg;
+                    std::cout << "[CALL " << call_dbg << "] step=" << i
+                              << " from=0x" << std::hex << std::setw(8) << std::setfill('0') << pc_before
+                              << " -> to=0x" << std::setw(8) << cpu.pc()
+                              << " R0=0x" << std::setw(8) << cpu.reg(0)
+                              << " R1=0x" << std::setw(8) << cpu.reg(1)
+                              << " R2=0x" << std::setw(8) << cpu.reg(2)
+                              << " LR=0x" << std::setw(8) << cpu.lr()
+                              << std::dec << "\n";
+                }
+            }
+        }
 
         if (pc_before == 0x080001aeu)
         {
@@ -114,6 +206,11 @@ int main(int argc, char **argv)
         }
     }
 
+    if (!ppm_path.empty() && !save_mode3_ppm(bus, ppm_path))
+    {
+        return 1;
+    }
+
     std::cout << "\nTotale istruzioni eseguite: " << executed << "\n";
     std::cout << "--- Stato finale ---\n";
     std::cout << std::hex << std::setfill('0');
@@ -132,8 +229,10 @@ int main(int argc, char **argv)
 
 /*
 
- g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -g -Isrc -Isrc/include src/main.cpp src/code/bus.cpp src/code/cpu.cpp src/code/arm_instr.cpp src/code/thumb_instr.cpp -o build/gba_emu.exe
+ g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -g -Isrc -Isrc/include src/main.cpp src/code/bus.cpp src/code/cpu.cpp src/code/arm_instr.cpp src/code/thumb_instr.cpp src/code/video.cpp -o build/gba_emu.exe
 
 .\build\gba_emu.exe .\data\Pong-Homebrew-GBA.gba
+.\build\gba_emu.exe .\data\Pong-Homebrew-GBA.gba --steps 500000 --ppm menu.ppm
+.\build\gba_emu.exe .\data\Pong-Homebrew-GBA.gba --steps 500000 --start --ppm match.ppm
 
 */

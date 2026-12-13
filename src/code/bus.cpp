@@ -6,7 +6,10 @@
 #include <iostream>
 #include <string>
 
-void log_bus_write(const char *width, uint32_t addr, uint32_t value)
+namespace
+{
+
+    void log_bus_write(const char *width, uint32_t addr, uint32_t value)
     {
         static int count = 0;
         if (count >= 40 || value == 0u)
@@ -14,9 +17,10 @@ void log_bus_write(const char *width, uint32_t addr, uint32_t value)
             return;
         }
 
-        const bool is_io = (addr >= 0x04000000u && addr < 0x04000400u);
-        const bool is_gfx = (addr >= 0x05000000u && addr < 0x07000400u);
-        if (!is_io && !is_gfx)
+        const bool is_dispcnt = (addr >= 0x04000000u && addr <= 0x04000005u);
+        const bool is_pal = (addr >= 0x05000000u && addr < 0x05000400u);
+        const bool is_vram = (addr >= 0x06000000u && addr < 0x06018000u);
+        if (!is_dispcnt && !is_pal && !is_vram)
         {
             return;
         }
@@ -26,15 +30,75 @@ void log_bus_write(const char *width, uint32_t addr, uint32_t value)
                   << addr << " val=0x" << value << std::dec << "\n";
     }
 
+} // namespace
+
 // inizializzazione vettori di memoria
 Bus::Bus()
     : ewram_(256 * 1024, 0), // 256KB
       iwram_(32 * 1024, 0),  // 32KB
+      io_(1024, 0),
       vram_(96 * 1024, 0),   // 96KB
       palette_(1024, 0),
       oam_(1024, 0)
 {
+    set_keys(0);
 } // 1KB
+
+void Bus::set_keys(uint16_t pressed_mask)
+{
+    const uint16_t keyinput = static_cast<uint16_t>((~pressed_mask) & 0x03FFu);
+    io_[0x130] = static_cast<uint8_t>(keyinput & 0xFFu);
+    io_[0x131] = static_cast<uint8_t>((keyinput >> 8u) & 0x03u);
+}
+
+void Bus::set_vblank_handler(std::function<void()> handler)
+{
+    vblank_handler_ = std::move(handler);
+}
+
+void Bus::set_scanline_provider(std::function<uint16_t()> provider)
+{
+    scanline_provider_ = std::move(provider);
+}
+
+void Bus::update_video_timing()
+{
+    if (scanline_provider_)
+    {
+        set_vcount(scanline_provider_());
+    }
+}
+
+void Bus::set_vcount(uint16_t scanline)
+{
+    scanline = static_cast<uint16_t>(scanline % 228u);
+    io_[0x006] = static_cast<uint8_t>(scanline & 0xFFu);
+    io_[0x007] = static_cast<uint8_t>((scanline >> 8u) & 0x01u);
+    if (scanline >= 160u)
+    {
+        io_[0x004] |= 0x01u;
+    }
+    else
+    {
+        io_[0x004] &= static_cast<uint8_t>(~0x01u);
+    }
+}
+
+void Bus::wait_for_vblank()
+{
+    if (vblank_handler_)
+    {
+        vblank_handler_();
+        return;
+    }
+
+    uint16_t scanline = read16(0x04000006u);
+    do
+    {
+        scanline = static_cast<uint16_t>((scanline + 1u) % 228u);
+        set_vcount(scanline);
+    } while (scanline != 160u);
+}
 
 bool Bus::load_rom(const std::string &path)
 {
@@ -69,6 +133,10 @@ bool Bus::load_rom(const std::string &path)
 
 uint8_t Bus::read8(uint32_t addr) const
 {
+    if (addr >= 0x04000000 && addr < 0x04000400)
+    {
+        return io_[addr & 0x3FF];
+    }
     if (addr >= 0x02000000 && addr < 0x02040000)
     {
         return ewram_[addr & 0x3FFFF];
@@ -120,7 +188,28 @@ void Bus::write8(uint32_t addr, uint8_t value)
 {
     log_bus_write("W8 ", addr, value);
 
-    if (addr >= 0x02000000 && addr < 0x02040000)
+    if (addr >= 0x04000000 && addr < 0x04000400)
+    {
+        const uint32_t offset = addr & 0x3FF;
+        if (offset == 0x006 || offset == 0x007 ||
+            offset == 0x130 || offset == 0x131)
+        {
+            return;
+        }
+        if (offset == 0x004)
+        {
+            io_[offset] = static_cast<uint8_t>((io_[offset] & 0x07u) | (value & 0xF8u));
+        }
+        else if (offset == 0x202 || offset == 0x203)
+        {
+            io_[offset] = static_cast<uint8_t>(io_[offset] & ~value);
+        }
+        else
+        {
+            io_[offset] = value;
+        }
+    }
+    else if (addr >= 0x02000000 && addr < 0x02040000)
     {
         ewram_[addr & 0x3FFFF] = value;
     }

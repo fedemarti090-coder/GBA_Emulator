@@ -20,6 +20,8 @@ void Cpu::reset()
 
 bool Cpu::step()
 {
+    bus_.update_video_timing();
+
     const bool thumb = ((cpsr_ >> 5) & 0x1) != 0;
     if (!thumb)
     {

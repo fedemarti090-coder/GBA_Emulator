@@ -69,7 +69,7 @@ namespace
         }
 
         const bool is_sub = ((instr >> 9) & 0x1) != 0;
-        const bool is_reg = ((instr >> 10) & 0x1) != 0;
+        const bool is_reg = ((instr >> 10) & 0x1) == 0;
         const uint32_t op2 = is_reg ? cpu.reg_val(static_cast<int>((instr >> 6) & 0x7))
                                     : ((instr >> 6) & 0x7);
 
@@ -164,6 +164,86 @@ namespace
             cpu.set_flag_n(((res >> 31u) & 1u) != 0);
             cpu.set_flag_z(res == 0);
             break;
+        case 0x2: // LSL
+        case 0x3: // LSR
+        case 0x4: // ASR
+        case 0x7: // ROR
+        {
+            const uint32_t amount = b & 0xFFu;
+            bool carry = cpu.flag_c();
+            if (amount != 0)
+            {
+                if (op == 0x2)
+                {
+                    if (amount < 32)
+                    {
+                        carry = ((a >> (32u - amount)) & 1u) != 0;
+                        res = a << amount;
+                    }
+                    else
+                    {
+                        carry = amount == 32 && (a & 1u) != 0;
+                    }
+                }
+                else if (op == 0x3)
+                {
+                    if (amount < 32)
+                    {
+                        carry = ((a >> (amount - 1u)) & 1u) != 0;
+                        res = a >> amount;
+                    }
+                    else
+                    {
+                        carry = amount == 32 && ((a >> 31u) & 1u) != 0;
+                    }
+                }
+                else if (op == 0x4)
+                {
+                    if (amount < 32)
+                    {
+                        carry = ((a >> (amount - 1u)) & 1u) != 0;
+                        res = static_cast<uint32_t>(static_cast<int32_t>(a) >> amount);
+                    }
+                    else
+                    {
+                        carry = ((a >> 31u) & 1u) != 0;
+                        res = carry ? 0xFFFFFFFFu : 0u;
+                    }
+                }
+                else
+                {
+                    const uint32_t rotate = amount & 31u;
+                    res = rotate == 0 ? a : ((a >> rotate) | (a << (32u - rotate)));
+                    carry = ((res >> 31u) & 1u) != 0;
+                }
+            }
+            cpu.set_flag_n(((res >> 31u) & 1u) != 0);
+            cpu.set_flag_z(res == 0);
+            cpu.set_flag_c(carry);
+            break;
+        }
+        case 0x5: // ADC
+        {
+            const uint32_t carry_in = cpu.flag_c() ? 1u : 0u;
+            const uint64_t wide = static_cast<uint64_t>(a) + b + carry_in;
+            res = static_cast<uint32_t>(wide);
+            cpu.set_flag_n(((res >> 31u) & 1u) != 0);
+            cpu.set_flag_z(res == 0);
+            cpu.set_flag_c((wide >> 32u) != 0);
+            cpu.set_flag_v((((~(a ^ b)) & (a ^ res)) >> 31u) != 0);
+            break;
+        }
+        case 0x6: // SBC
+        {
+            const uint32_t borrow = cpu.flag_c() ? 0u : 1u;
+            const uint64_t subtrahend = static_cast<uint64_t>(b) + borrow;
+            res = a - static_cast<uint32_t>(subtrahend);
+            cpu.set_flag_n(((res >> 31u) & 1u) != 0);
+            cpu.set_flag_z(res == 0);
+            cpu.set_flag_c(static_cast<uint64_t>(a) >= subtrahend);
+            cpu.set_flag_v((((a ^ static_cast<uint32_t>(subtrahend)) & (a ^ res)) >> 31u) != 0);
+            break;
+        }
         case 0x8: // TST
             res = a & b;
             write_rd = false;
@@ -185,6 +265,17 @@ namespace
             cpu.set_flag_c(a >= b);
             cpu.set_flag_v((((a ^ b) & (a ^ res)) >> 31u) != 0);
             break;
+        case 0xB: // CMN
+        {
+            const uint64_t wide = static_cast<uint64_t>(a) + b;
+            res = static_cast<uint32_t>(wide);
+            write_rd = false;
+            cpu.set_flag_n(((res >> 31u) & 1u) != 0);
+            cpu.set_flag_z(res == 0);
+            cpu.set_flag_c((wide >> 32u) != 0);
+            cpu.set_flag_v((((~(a ^ b)) & (a ^ res)) >> 31u) != 0);
+            break;
+        }
         case 0xC: // ORR
             res = a | b;
             cpu.set_flag_n(((res >> 31u) & 1u) != 0);
@@ -296,6 +387,93 @@ namespace
         return true;
     }
 
+    bool exec_thumb_ls_reg(Cpu &cpu, Bus &bus, uint16_t instr)
+    {
+        const uint32_t op = (instr >> 9) & 0x7u;
+        const uint32_t ro = (instr >> 6) & 0x7u;
+        const uint32_t rb = (instr >> 3) & 0x7u;
+        const uint32_t rd = instr & 0x7u;
+        const uint32_t addr = cpu.reg_val(static_cast<int>(rb)) +
+                              cpu.reg_val(static_cast<int>(ro));
+
+        switch (op)
+        {
+        case 0:
+            bus.write32(addr, cpu.reg_val(static_cast<int>(rd)));
+            break;
+        case 1:
+            bus.write16(addr, static_cast<uint16_t>(cpu.reg_val(static_cast<int>(rd))));
+            break;
+        case 2:
+            bus.write8(addr, static_cast<uint8_t>(cpu.reg_val(static_cast<int>(rd))));
+            break;
+        case 3:
+            cpu.reg_ref(static_cast<int>(rd)) =
+                static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(bus.read8(addr))));
+            break;
+        case 4:
+            cpu.reg_ref(static_cast<int>(rd)) = bus.read32(addr);
+            break;
+        case 5:
+            cpu.reg_ref(static_cast<int>(rd)) = bus.read16(addr);
+            break;
+        case 6:
+            cpu.reg_ref(static_cast<int>(rd)) = bus.read8(addr);
+            break;
+        case 7:
+            cpu.reg_ref(static_cast<int>(rd)) =
+                static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(bus.read16(addr))));
+            break;
+        }
+        return true;
+    }
+
+    bool exec_thumb_ls_sp_relative(Cpu &cpu, Bus &bus, uint16_t instr)
+    {
+        const bool load = ((instr >> 11) & 0x1u) != 0;
+        const uint32_t rd = (instr >> 8) & 0x7u;
+        const uint32_t addr = cpu.sp() + ((instr & 0xFFu) * 4u);
+
+        if (load)
+        {
+            cpu.reg_ref(static_cast<int>(rd)) = bus.read32(addr);
+        }
+        else
+        {
+            bus.write32(addr, cpu.reg_val(static_cast<int>(rd)));
+        }
+        return true;
+    }
+
+    bool exec_thumb_add_pc_sp(Cpu &cpu, uint16_t instr)
+    {
+        const uint32_t rd = (instr >> 8) & 0x7u;
+        const uint32_t base = ((instr >> 11) & 0x1u) != 0
+                                  ? cpu.sp()
+                                  : (((cpu.pc() - 2u) + 4u) & ~3u);
+        cpu.reg_ref(static_cast<int>(rd)) = base + ((instr & 0xFFu) * 4u);
+        return true;
+    }
+
+    bool exec_thumb_ls_halfword(Cpu &cpu, Bus &bus, uint16_t instr)
+    {
+        const bool load = ((instr >> 11) & 0x1u) != 0;
+        const uint32_t offset = ((instr >> 6) & 0x1Fu) * 2u;
+        const uint32_t rb = (instr >> 3) & 0x7u;
+        const uint32_t rd = instr & 0x7u;
+        const uint32_t addr = cpu.reg_val(static_cast<int>(rb)) + offset;
+
+        if (load)
+        {
+            cpu.reg_ref(static_cast<int>(rd)) = bus.read16(addr);
+        }
+        else
+        {
+            bus.write16(addr, static_cast<uint16_t>(cpu.reg_val(static_cast<int>(rd))));
+        }
+        return true;
+    }
+
     bool exec_thumb_push_pop(Cpu &cpu, Bus &bus, uint16_t instr)
     {
         const bool load = ((instr >> 11) & 0x1) != 0;
@@ -349,6 +527,14 @@ namespace
             }
             cpu.reg_ref(13) = sp + static_cast<uint32_t>(count) * 4u;
         }
+        return true;
+    }
+
+    bool exec_thumb_adjust_sp(Cpu &cpu, uint16_t instr)
+    {
+        const uint32_t offset = (instr & 0x7Fu) * 4u;
+        const bool subtract = ((instr >> 7) & 0x1u) != 0;
+        cpu.reg_ref(13) = subtract ? cpu.sp() - offset : cpu.sp() + offset;
         return true;
     }
 
@@ -457,13 +643,30 @@ bool execute_thumb_instr(Cpu &cpu, Bus &bus, uint16_t instr)
     {
         return exec_thumb_ldr_pc(cpu, bus, instr);
     }
+    if ((instr >> 12) == 0b0101)
+    {
+        return exec_thumb_ls_reg(cpu, bus, instr);
+    }
     if (((instr >> 13) == 0b011) || ((instr >> 12) == 0b1000))
     {
-        return exec_thumb_ls_imm(cpu, bus, instr);
+        return (instr >> 12) == 0b1000 ? exec_thumb_ls_halfword(cpu, bus, instr)
+                                       : exec_thumb_ls_imm(cpu, bus, instr);
+    }
+    if ((instr >> 12) == 0b1001)
+    {
+        return exec_thumb_ls_sp_relative(cpu, bus, instr);
+    }
+    if ((instr >> 12) == 0b1010)
+    {
+        return exec_thumb_add_pc_sp(cpu, instr);
     }
     if ((instr & 0xF600u) == 0xB400u)
     {
         return exec_thumb_push_pop(cpu, bus, instr);
+    }
+    if ((instr & 0xFF00u) == 0xB000u)
+    {
+        return exec_thumb_adjust_sp(cpu, instr);
     }
     if ((instr >> 12) == 0b1101 && ((instr >> 8) & 0xF) < 0xE)
     {
@@ -480,6 +683,17 @@ bool execute_thumb_instr(Cpu &cpu, Bus &bus, uint16_t instr)
     if ((instr >> 11) == 0b11111)
     {
         return exec_thumb_bl_suffix(cpu, instr);
+    }
+    if ((instr >> 8) == 0b11011111)
+    {
+        const uint32_t swi = instr & 0xFFu;
+        if (swi == 0x05u)
+        {
+            return true;
+        }
+        std::cerr << "[RunTime] Thumb SWI non gestita: 0x" << std::hex << swi
+                  << " @ PC=0x" << (cpu.pc() - 2u) << std::dec << "\n";
+        return false;
     }
     if ((instr >> 12) == 0b1100)
     {
