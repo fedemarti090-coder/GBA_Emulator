@@ -92,3 +92,10 @@ Per limitare il numero di step anche in modalità finestra:
 | `Backspace` / `Shift` | `SELECT` |
 | `Esc` | Chiudi emulatore |
 
+---
+
+## Giochi compatibili
+
+* **Pong-Homebrew-GBA** (`data\Pong-Homebrew-GBA.gba`) — supportato e testato.
+* **Cnake++ (Snake)** (`games\xerokimo_gba-cnake\files\Cnakepp.gba`) — eseguibile, ma la ricomparsa della mela dopo averla mangiata è ancora da verificare; compatibilità parziale.
+
