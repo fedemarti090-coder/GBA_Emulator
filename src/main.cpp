@@ -1,7 +1,5 @@
-
-// g++ -std=c++20 -Wall -Wextra -Wpedantic -g -Isrc -Iinclude src/*.cpp -o build/gba_emu
-
 #include "include/bus.hpp"
+#include "include/cpu.hpp"
 
 #include <iomanip>
 #include <iostream>
@@ -32,5 +30,24 @@ int main(int argc, char **argv)
                   << ": 0x" << std::setw(8) << word << std::dec << "\n";
     }
 
+    Cpu cpu(bus);
+
+    std::cout << "Pc: " << cpu.pc() << "\n";
+    cpu.step();
+
+    std::cout << "Pc: " << cpu.pc() << "\n";
+    cpu.step();
+
+    std::cout << "Pc: " << cpu.pc() << "\n";
+    cpu.step();
+
     return 0;
 }
+
+/*
+
+g++ -std=c++20 -Wall -Wextra -Wpedantic -g -Isrc -Isrc/include src/main.cpp src/code/bus.cpp src/code/cpu.cpp -o build/gba_emu.exe
+
+.\build\gba_emu.exe .\data\Pong-Homebrew-GBA.gba
+
+*/
