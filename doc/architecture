@@ -1,0 +1,20 @@
+CPU -> ARM7TDMI (32 bit)
+
+istruzzioni -> ARM (32 bit, alyng 4 byte) && Thumb (16 bit, align 2 byte)
+
+Main Register: 
+    R0 - R12 -> general purpose
+    R13 -> Sp stack pointer
+    R14 -> Lr link Register
+    R15 -> pc program counter
+    CPSR -> state Register (N, Z, C, V, mascheramento interrupt (I / F), T (ARM  vs Thmb))
+
+Memory map:
+    0x00000000 - 0x00003FFF -> BIOS (16KB)
+    0x02000000 - 0x0203FFFF -> EWRAM (256KB on-board RAM)
+    0x03000000 - 0x03007FFF -> IWRAM (32KB on-chip RAM veloce)
+    0x04000000 - 0x040003FF -> Registri I/O (display, DMA, timer, interrupt, input, audio)
+    0x05000000 - 0x050003FF -> Palette RAM (BG e OBJ, 15-bit BGR 0xBBGGRR)
+    0x06000000 - 0x06017FFF -> VRAM (96KB)
+    0x07000000 - 0x070003FF -> OAM (1KB, attribute sprite)
+    0x08000000+ -> ROM (cartuccia, con mirror a 0x0A000000 e 0x0C000000)
