@@ -32,21 +32,25 @@ int main(int argc, char **argv)
 
     Cpu cpu(bus);
 
-    std::cout << "Pc: " << cpu.pc() << "\n";
-    cpu.step();
-
-    std::cout << "Pc: " << cpu.pc() << "\n";
-    cpu.step();
-
-    std::cout << "Pc: " << cpu.pc() << "\n";
-    cpu.step();
-
+    int executed = 0;
+    for (int i = 0; i < 100; i++)
+    {
+        if (!cpu.step())
+        {
+            std::cout << "Arresto allo step " << i
+                      << " @ PC=0x" << std::hex << cpu.pc() << std::dec << "\n";
+            break;
+        }
+        ++executed;
+    }
+    std::cout << "Totale istruzioni eseguite: " << executed << "\n";
+    
     return 0;
 }
 
 /*
 
-g++ -std=c++20 -Wall -Wextra -Wpedantic -g -Isrc -Isrc/include src/main.cpp src/code/bus.cpp src/code/cpu.cpp -o build/gba_emu.exe
+g++ -std=c++20 -Wall -Wextra -Wpedantic -g -Isrc -Isrc/include src/main.cpp src/code/bus.cpp src/code/cpu.cpp src/code/arm_instr.cpp -o build/gba_emu.exe
 
 .\build\gba_emu.exe .\data\Pong-Homebrew-GBA.gba
 

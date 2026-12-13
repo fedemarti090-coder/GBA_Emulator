@@ -1,5 +1,8 @@
 #include "cpu.hpp"
 #include "bus.hpp"
+#include "arm_instr.hpp"
+
+#include <iostream>
 
 Cpu::Cpu(Bus &bus) : bus_(bus)
 {
@@ -14,7 +17,7 @@ void Cpu::reset()
     cpsr_ = 0x0000001F;
 }
 
-void Cpu::step()
+bool Cpu::step()
 {
     const uint32_t instr_addr = regs_[15];
     const uint32_t instr = bus_.read32(instr_addr);
@@ -23,8 +26,11 @@ void Cpu::step()
     const bool thumb = ((cpsr_ >> 5) & 0x1) != 0;
     if (!thumb)
     {
-        execute_arm(instr);
+        return execute_arm_instr(*this, bus_, instr);
     }
+
+    std::cerr << "[RunTime] Modalita Thumb attiva @ PC=0x" << std::hex << instr_addr << std::dec << "\n";
+    return false;
 }
 
 void Cpu::execute_arm(uint32_t instr)
